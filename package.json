@@ -1,0 +1,9 @@
+{
+  "name": "opencode-markitdown",
+  "version": "0.1.0",
+  "description": "OpenCode plugin that auto-converts PDF/Word/Excel/PPT attachments to Markdown via chat.message hook",
+  "type": "module",
+  "dependencies": {
+    "@opencode-ai/plugin": "1.14.41"
+  }
+}
