@@ -1,15 +1,15 @@
 /**
  * opencode-markitdown — OpenCode plugin
  *
- * 自动将 PDF/Word/Excel 等附件转换为 Markdown。
+ * Automatically converts document attachments (PDF, Word, Excel, etc.) to Markdown.
+ * Converted files are saved to .uploads/ and only file paths are sent to the model.
+ * Image files are passed through to the model as-is.
  *
- * 安装：把本文件放到 ~/.config/opencode/plugins/MarkitdownPlugin.ts
- *       同级 MarkitdownPlugin/python/ 子目录（含 convert.py + pyproject.toml）
- * 依赖：首次运行自动在 python/ 下创建 .venv 并安装 markitdown（需要 uv）
+ * Install: bash install.sh
  */
 
 import { execSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync, statSync, unlinkSync, renameSync } from "node:fs"
 import { join, basename, extname, relative } from "node:path"
 
 const CONVERTIBLE = new Set([
@@ -17,13 +17,45 @@ const CONVERTIBLE = new Set([
   ".html", ".htm", ".csv", ".epub",
 ])
 
+const IMAGE_EXTENSIONS = new Set([
+  ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".ico",
+])
+
 export const MarkitdownPlugin: Plugin = async ({ directory, worktree }) => {
+  // Structure:
+  //   plugins/MarkitdownPlugin.ts              ← this file (import.meta.dir = plugins/)
+  //   plugins/MarkitdownPlugin/python/         ← convert.py + pyproject.toml + .venv
+  //   plugins/MarkitdownPlugin/logs/           ← rotated log files
   const PLUGIN_DIR = import.meta.dir
   const PYTHON_DIR = join(PLUGIN_DIR, "MarkitdownPlugin", "python")
   const VENV_BIN = join(PYTHON_DIR, ".venv", "bin", "python")
   const CONVERT_SCRIPT = join(PYTHON_DIR, "convert.py")
-  const LOG = "/tmp/opencode-markitdown.log"
+  const LOG_DIR = join(PLUGIN_DIR, "MarkitdownPlugin", "logs")
+  const LOG = join(LOG_DIR, "markitdown.log")
+  const MAX_LOG_AGE_MS = 3 * 24 * 60 * 60 * 1000
+  const MAX_LOG_SIZE = 2 * 1024 * 1024
+  const UPLOADS_DIR = ".uploads"
   const saveDir = directory || worktree || "/tmp"
+
+  function rotateLog() {
+    try {
+      mkdirSync(LOG_DIR, { recursive: true })
+      const now = Date.now()
+      for (const f of readdirSync(LOG_DIR)) {
+        const fp = join(LOG_DIR, f)
+        try {
+          if (now - statSync(fp).mtimeMs > MAX_LOG_AGE_MS && f.endsWith(".log")) {
+            unlinkSync(fp)
+          }
+        } catch {}
+      }
+      if (existsSync(LOG)) {
+        if (statSync(LOG).size > MAX_LOG_SIZE) {
+          renameSync(LOG, join(LOG_DIR, `markitdown-${new Date().toISOString().replace(/[:.]/g, "-")}.log`))
+        }
+      }
+    } catch {}
+  }
 
   const convertedFiles = new Map<string, {
     filename: string
@@ -38,7 +70,7 @@ export const MarkitdownPlugin: Plugin = async ({ directory, worktree }) => {
   let venvChecked = false
 
   function log(msg: string) {
-    try { appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`) } catch {}
+    try { rotateLog(); appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`) } catch {}
   }
 
   function ensureVenv(): boolean {
@@ -56,7 +88,6 @@ export const MarkitdownPlugin: Plugin = async ({ directory, worktree }) => {
     } catch (e: any) { log(`VENV INIT FAILED: ${e.message}`); return false }
   }
 
-  // 文件名 sanitize：防止路径注入（../../etc/passwd 之类）
   function sanitize(name: string): string {
     return name.replace(/[\/\\:*?"<>|]/g, "_")
   }
@@ -79,7 +110,7 @@ export const MarkitdownPlugin: Plugin = async ({ directory, worktree }) => {
     if (!match) return null
     if (!ensureVenv()) return { filename: filePart.filename!, error: "Python venv not available" }
 
-    const filesDir = join(saveDir, ".files")
+    const filesDir = join(saveDir, UPLOADS_DIR)
     mkdirSync(filesDir, { recursive: true })
     const safeName = uniqueName(filePart.filename || "unknown")
     const tmpFile = join(filesDir, safeName)
@@ -105,49 +136,72 @@ export const MarkitdownPlugin: Plugin = async ({ directory, worktree }) => {
   return {
     "chat.message": async (_input: any, output: { parts: any[] }) => {
       const parts = output.parts || []
-      log(`chat.message parts=${parts.length}`)
-      for (const part of parts) {
+      const indicesToRemove: number[] = []
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]
         if (!part || part.type !== "file") continue
         const ext = extname(part.filename || "").toLowerCase()
+
+        // Images: pass through to model as-is
+        if (IMAGE_EXTENSIONS.has(ext)) continue
+
+        // Only process convertible document types
         if (!CONVERTIBLE.has(ext) || !part.url?.startsWith("data:")) continue
-        log(`DETECTED ${part.filename} id=${part.id}`)
+
+        log(`DETECTED ${part.filename} (${ext})`)
         const result = convertFile(part)
-        if (result) { convertedFiles.set(part.id, result); log(`STORED part=${part.id} ok=${!result.error}`) }
+
+        if (result) {
+          convertedFiles.set(part.id, result)
+          log(`${result.error ? "FAILED" : "OK"} ${part.filename} -> ${result.error || result.markdown}`)
+          indicesToRemove.push(i)
+        }
+      }
+      // Remove processed file parts (both success and failure)
+      for (let i = indicesToRemove.length - 1; i >= 0; i--) {
+        parts.splice(indicesToRemove[i], 1)
       }
     },
 
     "experimental.chat.messages.transform": async (_input: any, output: { messages: { parts: any[] }[] }) => {
+      if (convertedFiles.size === 0) return
       const messages = output.messages || []
-      log(`messages.transform messages=${messages.length}`)
+
       for (const msg of messages) {
         const parts = msg.parts || []
-        const successIds = new Set<string>()
+        let hasConverted = false
         for (const part of parts) {
-          if (part.type === "file" && convertedFiles.has(part.id) && !convertedFiles.get(part.id)!.error) {
-            successIds.add(part.id)
+          if (part.type === "file" && convertedFiles.has(part.id)) {
+            hasConverted = true
+            break
           }
         }
-        if (successIds.size === 0) continue
+        if (!hasConverted) continue
 
         const newParts: any[] = []
         const notifications: string[] = []
+
         for (const part of parts) {
-          if (part.type === "file" && successIds.has(part.id)) {
+          if (part.type === "file" && convertedFiles.has(part.id)) {
             const info = convertedFiles.get(part.id)!
-            log(`REPLACING part=${part.id} (${info.filename})`)
-            notifications.push(`[markitdown] files:\n  parsed-markdown: ./${relative(saveDir, info.markdown!)}\n  original-file: ./${relative(saveDir, info.original!)}`)
-          } else if (part.type === "file" && convertedFiles.has(part.id)) {
-            const info = convertedFiles.get(part.id)!
-            log(`KEEP failed part=${part.id} (${info.filename})`)
-            newParts.push(part)
-            notifications.push(`[markitdown] ${info.filename}: conversion failed (${info.error})`)
+            if (!info.error) {
+              notifications.push(
+                `<attachment>\n  filename: ${info.filename}\n  original: ./${relative(saveDir, info.original!)}\n  markdown: ./${relative(saveDir, info.markdown!)}\n  status: converted\n</attachment>`
+              )
+            } else {
+              notifications.push(
+                `<attachment>\n  filename: ${info.filename}\n  original: ./${relative(saveDir, info.original!)}\n  status: conversion_failed\n  error: ${info.error.split("\n")[0]}\n  hint: try reading the original file directly\n</attachment>`
+              )
+            }
           } else {
             newParts.push(part)
           }
         }
+
         if (notifications.length > 0) {
-          newParts.push({ type: "text", text: notifications.join("\n") })
-          log(`REPLACED ${successIds.size} file parts, ${notifications.length} notifications`)
+          const text = `<attachments>\n${notifications.join("\n")}\n</attachments>\n\nUse the Read tool to open the file paths above. For converted files, prefer reading the markdown version.`
+          newParts.push({ type: "text", text })
+          log(`REPLACED ${notifications.length} attachment(s)`)
         }
         msg.parts = newParts
       }
