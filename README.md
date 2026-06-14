@@ -40,31 +40,21 @@ OpenCode forwards binary attachments (PDF, Word, PowerPoint, Excel…) to the mo
 
 ## Install
 
-### 1. Prerequisite — `uv`
+```bash
+opencode plugin opencode-better-file-upload --global   # recommended — fixes file upload everywhere
+```
 
-Install [`uv`](https://docs.astral.sh/uv/) (provides `uvx`, used to run MarkItDown on demand):
+That's it — OpenCode installs the package and adds it to your global config. Drop `--global` to enable it for the current project only, or edit config by hand: add `"plugin": ["opencode-better-file-upload"]` to `opencode.json`.
+
+### Optional: `uv` for document conversion
+
+Conversion is lazy — you only need [`uv`](https://docs.astral.sh/uv/) the first time the model actually reads a document. Without it, files are still saved and referenced; the model just gets a clear `is 'uv' installed?` message when it tries to convert one. Install it whenever you like:
 
 ```bash
-# macOS / Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-# or: brew install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh   # or: brew install uv
 ```
 
-That's the only system dependency — there is **no Python environment to set up**. `uvx` downloads and caches MarkItDown automatically on first use.
-
-### 2. Add the plugin
-
-Add it to your OpenCode config — `~/.config/opencode/opencode.json` (global) or `./opencode.json` (per project):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugin": ["opencode-better-file-upload"]
-}
-```
-
-> [!NOTE]
-> The key is `plugin` (singular). OpenCode installs the npm package automatically at startup and caches it in `~/.cache/opencode/node_modules/`.
+It's the only system dependency — no Python environment to set up. `uvx` downloads and caches MarkItDown automatically on first use.
 
 ## Usage
 

@@ -181,6 +181,7 @@ export const BetterFileUploadPlugin: Plugin = async ({ client, directory, worktr
       "",
       "The user attached the file(s) above. The binary content was removed because most models cannot read it directly.",
       "When you need a file's contents, call the `markitdown` tool with its `path` to get the text (it converts PDF, Word, PowerPoint, Excel, EPub, and more to Markdown).",
+      "If the `markitdown` tool is not available, run `uvx markitdown <path>` in the shell instead (requires `uv`).",
       "Plain-text files can be opened with the Read tool as usual.",
     ].join("\n")
   }
