@@ -86,11 +86,8 @@ See [`docs/details.md`](./docs/details.md) for supported file types, how it work
 
 ## Roadmap
 
-- [ ] Content-hash file naming to de-duplicate repeat uploads
 - [ ] Configurable uploads location (project-local vs. global cache)
-- [ ] Conversion result caching (skip re-converting unchanged files)
 - [ ] Pass-through for OCR / Azure Document Intelligence options
-- [ ] Size/page limits with graceful summarization fallback
 
 ## License
 
