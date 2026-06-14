@@ -1,2 +1,12 @@
-python/.venv/
-python/uv.lock
+# Node / Bun
+node_modules/
+
+# Build output
+dist/
+
+# Plugin runtime artifacts
+uploads/
+**/uploads/
+
+# OS
+.DS_Store
