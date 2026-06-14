@@ -1,6 +1,6 @@
 {
   "name": "opencode-better-file-upload",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenCode plugin that makes dragging any file (PDF, Word, PowerPoint, Excel, …) into chat just work — even on models that can't read binary documents.",
   "keywords": [
     "opencode",
